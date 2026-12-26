@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-01T00:44:47.988945Z"
+exclude-newer = "2026-12-19T11:42:53.996345Z"
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -103,7 +103,7 @@ wheels = [
 
 [[package]]
 name = "dataclass-initializer"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "omegaconf" },
