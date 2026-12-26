@@ -2,7 +2,7 @@
 
 ## Overview
 
-Build dataclass instances from configuration dictionaries or OmegaConf `DictConfig`. Validates config keys, resolves defaults, and converts values for nested dataclasses, `Enum`, `Literal`, `Optional`, `list`, and `tuple`.
+Build dataclass instances from configuration dictionaries or OmegaConf `DictConfig`. Validates config keys, resolves defaults, and converts values for nested dataclasses, `Enum`, `Literal`, `Optional`, `list`, and `tuple`, including dataclasses inside `tuple`, `list`, and `dict` values.
 
 ## Installation
 

@@ -257,10 +257,88 @@ class DataclassInitializer:
             return DataclassInitializer.build(cls_=expected_type, cfg=nested_cfg)
 
         # Handle tuple/list fields, both parameterized (tuple[int, str]) and bare (tuple)
+        type_args = cast("tuple[object, ...]", get_args(expected_type))
         if container_type is tuple and isinstance(value, (list, tuple, ListConfig)):
-            return tuple(cast(Iterable[object], value))
+            items = list(cast(Iterable[object], value))
+            if len(type_args) == 2 and type_args[1] is Ellipsis:
+                return tuple(
+                    DataclassInitializer._build_element(type_args[0], item)
+                    for item in items
+                )
+            if type_args and len(type_args) == len(items):
+                return tuple(
+                    DataclassInitializer._build_element(item_type, item)
+                    for item_type, item in zip(type_args, items, strict=True)
+                )
+            return tuple(items)
 
         if container_type is list and isinstance(value, (list, ListConfig)):
-            return list(cast(Iterable[object], value))
+            items = list(cast(Iterable[object], value))
+            if len(type_args) == 1:
+                return [
+                    DataclassInitializer._build_element(type_args[0], item)
+                    for item in items
+                ]
+            return items
 
+        if container_type is dict and len(type_args) == 2:
+            return DataclassInitializer._build_values(type_args[1], value)
+
+        return value
+
+    @staticmethod
+    def _build_values(value_type: object, value: object) -> object:
+        """
+        Build the values of a dict field as dataclasses when their type is one.
+
+        Parameters
+        ----------
+        value_type: object
+            The declared type of the dict values.
+        value: object
+            The raw field value from the configuration.
+
+        Returns
+        -------
+        object
+            A dict with built values, or the value unchanged if it is not a dict.
+        """
+        if isinstance(value, dict):
+            mapping = cast("dict[object, object]", value)
+            return {
+                key: DataclassInitializer._build_element(value_type, item)
+                for key, item in mapping.items()
+            }
+        return value
+
+    @staticmethod
+    def _build_element(element_type: object, value: object) -> object:
+        """
+        Build a container element as a dataclass when its type is one.
+
+        Only dataclass elements are converted; other elements, Enum members
+        included, are returned unchanged and left to type validation.
+
+        Parameters
+        ----------
+        element_type: object
+            The declared type of the element.
+        value: object
+            The raw element from the configuration.
+
+        Returns
+        -------
+        object
+            The built dataclass, or the value unchanged.
+        """
+        if (
+            isinstance(element_type, type)
+            and is_dataclass(element_type)
+            and isinstance(value, dict)
+        ):
+            dict_value = cast("dict[object, object]", value)
+            element_cfg: dict[str, object] = {
+                str(key): item for key, item in dict_value.items()
+            }
+            return DataclassInitializer.build(cls_=element_type, cfg=element_cfg)
         return value

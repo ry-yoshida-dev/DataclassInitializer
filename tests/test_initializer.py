@@ -450,3 +450,95 @@ class TestErrors:
         """Union[str, int] with e.g. list raises."""
         with pytest.raises(ValueError, match="not compatible with any union type"):
             _ = DataclassInitializer.build(WithUnion, {"u": [1, 2, 3]})
+
+
+# --- Containers of dataclasses ---
+
+
+@dataclass
+class Member:
+    name: str
+    weight: float = 1.0
+
+
+@dataclass
+class Group:
+    members: tuple[Member, ...]
+    leader: Member
+
+
+@dataclass
+class Containers:
+    tup: tuple[Member, ...] = ()
+    pair: tuple[Member, int] = (Member(name="p"), 0)
+    lst: list[Member] = field(default_factory=list)
+    named: dict[str, Member] = field(default_factory=dict)
+    groups: dict[str, Group] = field(default_factory=dict)
+
+
+@dataclass
+class EnumTuple:
+    values: tuple[StrEnum, ...]
+
+
+class TestContainersOfDataclasses:
+    """Dataclasses inside tuple, list, and dict fields."""
+
+    def test_variadic_tuple_builds_each_element(self) -> None:
+        obj = DataclassInitializer.build(
+            Containers, {"tup": [{"name": "a"}, {"name": "b", "weight": 2.0}]}
+        )
+        assert obj.tup == (Member(name="a"), Member(name="b", weight=2.0))
+
+    def test_fixed_tuple_builds_dataclass_positions(self) -> None:
+        obj = DataclassInitializer.build(Containers, {"pair": [{"name": "x"}, 3]})
+        assert obj.pair == (Member(name="x"), 3)
+
+    def test_list_builds_each_element(self) -> None:
+        obj = DataclassInitializer.build(Containers, {"lst": [{"name": "a"}]})
+        assert obj.lst == [Member(name="a")]
+
+    def test_dict_builds_each_value(self) -> None:
+        obj = DataclassInitializer.build(
+            Containers, {"named": {"first": {"name": "a"}, "second": {"name": "b"}}}
+        )
+        assert obj.named == {"first": Member(name="a"), "second": Member(name="b")}
+
+    def test_two_levels_of_nesting(self) -> None:
+        obj = DataclassInitializer.build(
+            Containers,
+            {
+                "groups": {
+                    "g": {
+                        "members": [{"name": "a"}, {"name": "b"}],
+                        "leader": {"name": "a"},
+                    }
+                }
+            },
+        )
+        assert obj.groups["g"] == Group(
+            members=(Member(name="a"), Member(name="b")), leader=Member(name="a")
+        )
+
+    def test_dict_config_input(self) -> None:
+        cfg = OmegaConf.create(
+            {
+                "tup": [{"name": "a"}],
+                "named": {"k": {"name": "b"}},
+                "lst": [{"name": "c"}],
+            }
+        )
+        obj = DataclassInitializer.build(Containers, cfg)
+        assert obj.tup == (Member(name="a"),)
+        assert obj.named == {"k": Member(name="b")}
+        assert obj.lst == [Member(name="c")]
+
+    def test_element_strictness_is_kept(self) -> None:
+        with pytest.raises(TypeError):
+            _ = DataclassInitializer.build(
+                Containers, {"tup": [{"name": "a", "weight": 2}]}
+            )
+
+    def test_tuple_of_enum_strings_is_rejected(self) -> None:
+        with pytest.raises(TypeError):
+            _ = DataclassInitializer.build(EnumTuple, {"values": ["a", "b"]})
