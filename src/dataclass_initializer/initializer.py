@@ -204,7 +204,11 @@ class DataclassInitializer:
 
                 # Handle Enum types in union - try to convert string to Enum
                 if isinstance(union_type, type):
-                    if issubclass(union_type, IntEnum) and isinstance(value, int):
+                    if (
+                        issubclass(union_type, IntEnum)
+                        and isinstance(value, int)
+                        and not isinstance(value, bool)
+                    ):
                         return union_type(value)
                     if issubclass(union_type, Enum) and isinstance(value, str):
                         try:
@@ -224,6 +228,7 @@ class DataclassInitializer:
             isinstance(expected_type, type)
             and issubclass(expected_type, IntEnum)
             and isinstance(value, int)
+            and not isinstance(value, bool)
         ):
             return expected_type(value)
 
@@ -236,7 +241,7 @@ class DataclassInitializer:
 
         if origin is Literal:
             literal_values = cast("tuple[object, ...]", get_args(expected_type))
-            if value not in literal_values:
+            if not DataclassValidator.is_literal_value(value, literal_values):
                 raise ValueError(
                     f"{cls_.__name__}.{f.name}: Value '{value}' is not one of the "
                     + f"allowed literal values: {literal_values}"

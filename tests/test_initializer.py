@@ -542,3 +542,125 @@ class TestContainersOfDataclasses:
     def test_tuple_of_enum_strings_is_rejected(self) -> None:
         with pytest.raises(TypeError):
             _ = DataclassInitializer.build(EnumTuple, {"values": ["a", "b"]})
+
+
+# --- Booleans given to integer fields ---
+
+
+@dataclass
+class IntegerField:
+    value: int
+
+
+@dataclass
+class OptionalIntegerField:
+    value: int | None
+
+
+@dataclass
+class IntegerListField:
+    value: list[int]
+
+
+@dataclass
+class IntegerDictField:
+    value: dict[str, int]
+
+
+@dataclass
+class IntegerTupleField:
+    value: tuple[int, ...]
+
+
+@dataclass
+class IntEnumField:
+    value: IntEnumEx
+
+
+@dataclass
+class OptionalIntEnumField:
+    value: IntEnumEx | None
+
+
+@dataclass
+class IntegerLiteralField:
+    value: Literal[0, 1]
+
+
+@dataclass
+class IntegerLiteralListField:
+    value: list[Literal[0, 1]]
+
+
+@dataclass
+class IntegerDefaultingToBoolean:
+    value: int = True
+
+
+@dataclass
+class BooleanField:
+    value: bool
+
+
+@dataclass
+class IntegerOrBooleanField:
+    value: int | bool
+
+
+@dataclass
+class IntegerOrBooleanListField:
+    value: list[int | bool]
+
+
+@dataclass
+class BooleanLiteralField:
+    value: Literal[True, "auto"]
+
+
+class TestBooleansAreNotIntegers:
+    """A boolean is refused where an integer is declared, though bool is a subclass of int."""
+
+    @pytest.mark.parametrize(
+        ("cls_", "value"),
+        [
+            (IntegerField, True),
+            (IntegerField, False),
+            (IntegerListField, [1, True]),
+            (IntegerDictField, {"a": True}),
+            (IntegerTupleField, [1, True]),
+            (IntEnumField, True),
+            (IntegerLiteralListField, [True]),
+        ],
+    )
+    def test_boolean_raises_type_error(self, cls_: type, value: object) -> None:
+        with pytest.raises(TypeError, match="incorrect type"):
+            _ = DataclassInitializer.build(cls_, {"value": value})
+
+    def test_boolean_default_raises_type_error(self) -> None:
+        with pytest.raises(TypeError, match="incorrect type"):
+            _ = DataclassInitializer.build(IntegerDefaultingToBoolean, {})
+
+    @pytest.mark.parametrize("cls_", [OptionalIntegerField, OptionalIntEnumField])
+    def test_boolean_in_union_raises_value_error(self, cls_: type) -> None:
+        """A value no member of a union takes is a ValueError, as for any other type."""
+        with pytest.raises(ValueError, match="not compatible with any union type"):
+            _ = DataclassInitializer.build(cls_, {"value": True})
+
+    def test_boolean_for_integer_literal_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="not one of the allowed literal values"):
+            _ = DataclassInitializer.build(IntegerLiteralField, {"value": True})
+
+    def test_integer_for_boolean_literal_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="not one of the allowed literal values"):
+            _ = DataclassInitializer.build(BooleanLiteralField, {"value": 1})
+
+    def test_boolean_is_kept_where_declared(self) -> None:
+        cfg: dict[str, object] = {"value": True}
+        assert DataclassInitializer.build(BooleanField, cfg).value is True
+        assert DataclassInitializer.build(IntegerOrBooleanField, cfg).value is True
+        assert DataclassInitializer.build(BooleanLiteralField, cfg).value is True
+        items = DataclassInitializer.build(
+            IntegerOrBooleanListField, {"value": [1, True]}
+        ).value
+        assert items == [1, True]
+        assert items[1] is True

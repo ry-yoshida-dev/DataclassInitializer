@@ -66,6 +66,31 @@ class DataclassValidator:
             )
 
     @staticmethod
+    def is_literal_value(value: object, literal_values: tuple[object, ...]) -> bool:
+        """
+        Check if a value is one of the values a Literal allows.
+
+        Booleans match booleans only, although True equals 1 and False equals 0.
+
+        Parameters
+        ----------
+        value: object
+            The value to check.
+        literal_values: tuple[object, ...]
+            The values the Literal allows.
+
+        Returns
+        -------
+        bool
+            True if the Literal allows the value.
+        """
+        return any(
+            value == literal_value
+            and isinstance(value, bool) is isinstance(literal_value, bool)
+            for literal_value in literal_values
+        )
+
+    @staticmethod
     def _validate_field(
         field: Field[object],
         instance_object: object,
@@ -210,13 +235,16 @@ class DataclassValidator:
         if isinstance(expected_type, type) and is_dataclass(expected_type):
             return isinstance(value, expected_type)
 
+        # bool is a subclass of int, but a boolean is not meant as a number
+        if expected_type is int:
+            return isinstance(value, int) and not isinstance(value, bool)
+
         # Handle basic built-in types
         if isinstance(expected_type, type) and expected_type in (
             tuple,
             list,
             dict,
             str,
-            int,
             float,
             bool,
         ):
@@ -255,7 +283,7 @@ class DataclassValidator:
         args = cast("tuple[object, ...]", get_args(expected_type))
 
         if origin is Literal:
-            return value in args
+            return DataclassValidator.is_literal_value(value, args)
 
         if origin is list:
             if not isinstance(value, list):
