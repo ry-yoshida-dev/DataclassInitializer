@@ -632,7 +632,7 @@ class TestBooleansAreNotIntegers:
             (IntegerLiteralListField, [True]),
         ],
     )
-    def test_boolean_raises_type_error(self, cls_: type, value: object) -> None:
+    def test_boolean_raises_type_error(self, cls_: type[object], value: object) -> None:
         with pytest.raises(TypeError, match="incorrect type"):
             _ = DataclassInitializer.build(cls_, {"value": value})
 
@@ -641,7 +641,7 @@ class TestBooleansAreNotIntegers:
             _ = DataclassInitializer.build(IntegerDefaultingToBoolean, {})
 
     @pytest.mark.parametrize("cls_", [OptionalIntegerField, OptionalIntEnumField])
-    def test_boolean_in_union_raises_value_error(self, cls_: type) -> None:
+    def test_boolean_in_union_raises_value_error(self, cls_: type[object]) -> None:
         """A value no member of a union takes is a ValueError, as for any other type."""
         with pytest.raises(ValueError, match="not compatible with any union type"):
             _ = DataclassInitializer.build(cls_, {"value": True})
