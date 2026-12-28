@@ -163,7 +163,7 @@ class DataclassInitializer:
 
         Special cases handled:
         - Enum fields: convert from string to the appropriate Enum member.
-        - Nested dataclass fields: recursively build the nested dataclass.
+        - Nested dataclass fields, unions with a dataclass included: recursively build the nested dataclass.
         - tuple fields: convert from list or tuple to tuple.
 
         Parameters
@@ -219,6 +219,10 @@ class DataclassInitializer:
                 # Check if value type matches union type directly
                 if type(value) is union_type or type(value) is get_origin(union_type):
                     return value
+
+            built = DataclassInitializer._build_element(expected_type, value)
+            if built is not value:
+                return built
             raise ValueError(
                 f"{cls_.__name__}.{f.name}: Value [{type(value).__name__}: {value}] "
                 + f"is not compatible with any union type {union_types}"
@@ -248,19 +252,6 @@ class DataclassInitializer:
                 )
             return value
 
-        # Handle nested dataclasses
-        if (
-            isinstance(expected_type, type)
-            and is_dataclass(expected_type)
-            and isinstance(value, dict)
-        ):
-            dict_value = cast("dict[object, object]", value)
-            nested_cfg: dict[str, object] = {
-                str(nested_key): nested_value
-                for nested_key, nested_value in dict_value.items()
-            }
-            return DataclassInitializer.build(cls_=expected_type, cfg=nested_cfg)
-
         # Handle tuple/list fields, both parameterized (tuple[int, str]) and bare (tuple)
         type_args = cast("tuple[object, ...]", get_args(expected_type))
         if container_type is tuple and isinstance(value, (list, tuple, ListConfig)):
@@ -289,7 +280,8 @@ class DataclassInitializer:
         if container_type is dict and len(type_args) == 2:
             return DataclassInitializer._build_values(type_args[1], value)
 
-        return value
+        # Handle nested dataclasses
+        return DataclassInitializer._build_element(expected_type, value)
 
     @staticmethod
     def _build_values(value_type: object, value: object) -> object:
@@ -319,31 +311,110 @@ class DataclassInitializer:
     @staticmethod
     def _build_element(element_type: object, value: object) -> object:
         """
-        Build a container element as a dataclass when its type is one.
+        Build a field value or container element as a dataclass when its type declares one.
 
-        Only dataclass elements are converted; other elements, Enum members
-        included, are returned unchanged and left to type validation.
+        Only dataclasses are built; other values, Enum members included,
+        are returned unchanged and left to type validation.
 
         Parameters
         ----------
         element_type: object
-            The declared type of the element.
+            The declared type: a dataclass, or a union with dataclass members.
         value: object
-            The raw element from the configuration.
+            The raw value from the configuration.
 
         Returns
         -------
         object
             The built dataclass, or the value unchanged.
         """
-        if (
-            isinstance(element_type, type)
-            and is_dataclass(element_type)
-            and isinstance(value, dict)
-        ):
-            dict_value = cast("dict[object, object]", value)
-            element_cfg: dict[str, object] = {
-                str(key): item for key, item in dict_value.items()
-            }
-            return DataclassInitializer.build(cls_=element_type, cfg=element_cfg)
-        return value
+        if not isinstance(value, dict):
+            return value
+        dict_value = cast("dict[object, object]", value)
+        element_cfg: dict[str, object] = {
+            str(key): item for key, item in dict_value.items()
+        }
+        dataclass_type = DataclassInitializer._select_dataclass(
+            element_type, set(element_cfg)
+        )
+        if dataclass_type is None:
+            return value
+        return DataclassInitializer.build(cls_=dataclass_type, cfg=element_cfg)
+
+    @staticmethod
+    def _select_dataclass(declared_type: object, keys: set[str]) -> type | None:
+        """
+        Select the dataclass to build from a mapping with the given keys.
+
+        A single declared dataclass is selected whatever the keys are, so that
+        building it reports the wrong ones. Among several members of a union,
+        the only one that knows every key and needs no other is selected.
+
+        Parameters
+        ----------
+        declared_type: object
+            The declared type of the value.
+        keys: set[str]
+            The keys of the mapping.
+
+        Returns
+        -------
+        type | None
+            The dataclass, or None if the type declares none or a union also takes the mapping as a dict.
+
+        Raises
+        ------
+        ValueError
+            If the keys fit none or more than one of several dataclasses.
+        """
+        origin = cast(object, get_origin(declared_type))
+        members: tuple[object, ...] = (declared_type,)
+        if origin is Union or origin is UnionType:  # pyright: ignore[reportDeprecated]
+            members = cast("tuple[object, ...]", get_args(declared_type))
+        if any(member is dict or get_origin(member) is dict for member in members):
+            return None
+
+        candidates: list[type] = [
+            member
+            for member in members
+            if isinstance(member, type) and is_dataclass(member)
+        ]
+        if len(candidates) <= 1:
+            return candidates[0] if candidates else None
+
+        fitting = [
+            candidate
+            for candidate in candidates
+            if DataclassInitializer._is_fitting(candidate, keys)
+        ]
+        if len(fitting) == 1:
+            return fitting[0]
+        names = ", ".join(candidate.__name__ for candidate in fitting or candidates)
+        raise ValueError(
+            f"Keys {sorted(keys)} fit {'more than one' if fitting else 'none'} of {names}"
+        )
+
+    @staticmethod
+    def _is_fitting(cls_: type, keys: set[str]) -> bool:
+        """
+        Check if a dataclass knows every key and needs no other.
+
+        Parameters
+        ----------
+        cls_: type
+            The dataclass class.
+        keys: set[str]
+            The keys of the mapping.
+
+        Returns
+        -------
+        bool
+            True if the keys are fields of the dataclass and include those without a default.
+        """
+        init_fields = [f for f in fields(cls_) if f.init]
+        required = {
+            f.name
+            for f in init_fields
+            if f.default is MISSING and f.default_factory is MISSING
+        }
+        return required <= keys <= {f.name for f in init_fields}
