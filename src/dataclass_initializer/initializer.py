@@ -164,7 +164,8 @@ class DataclassInitializer:
         Special cases handled:
         - Enum fields: convert from string to the appropriate Enum member.
         - Nested dataclass fields, unions with a dataclass included: recursively build the nested dataclass.
-        - tuple fields: convert from list or tuple to tuple.
+        - tuple, list, and dict fields, inside unions and one another too: convert lists to tuples and build the
+          dataclasses inside.
 
         Parameters
         ----------
@@ -191,7 +192,6 @@ class DataclassInitializer:
             value = cast(object, OmegaConf.to_container(value, resolve=True))
 
         origin = cast(object, get_origin(expected_type))
-        container_type: object = origin if origin is not None else expected_type
         if origin is Union or origin is UnionType:  # pyright: ignore[reportDeprecated]
             union_types = cast("tuple[object, ...]", get_args(expected_type))
 
@@ -216,12 +216,14 @@ class DataclassInitializer:
                         except (ValueError, KeyError):
                             continue
 
-                # Check if value type matches union type directly
-                if type(value) is union_type or type(value) is get_origin(union_type):
+                # Containers may still need their elements built
+                if type(value) is union_type and union_type not in (list, tuple, dict):
                     return value
 
             built = DataclassInitializer._build_element(expected_type, value)
-            if built is not value:
+            if built is not value or DataclassValidator.is_valid_value(
+                value, expected_type
+            ):
                 return built
             raise ValueError(
                 f"{cls_.__name__}.{f.name}: Value [{type(value).__name__}: {value}] "
@@ -252,150 +254,232 @@ class DataclassInitializer:
                 )
             return value
 
-        # Handle tuple/list fields, both parameterized (tuple[int, str]) and bare (tuple)
-        type_args = cast("tuple[object, ...]", get_args(expected_type))
-        if container_type is tuple and isinstance(value, (list, tuple, ListConfig)):
-            items = list(cast(Iterable[object], value))
-            if len(type_args) == 2 and type_args[1] is Ellipsis:
-                return tuple(
-                    DataclassInitializer._build_element(type_args[0], item)
-                    for item in items
-                )
-            if type_args and len(type_args) == len(items):
-                return tuple(
-                    DataclassInitializer._build_element(item_type, item)
-                    for item_type, item in zip(type_args, items, strict=True)
-                )
-            return tuple(items)
-
-        if container_type is list and isinstance(value, (list, ListConfig)):
-            items = list(cast(Iterable[object], value))
-            if len(type_args) == 1:
-                return [
-                    DataclassInitializer._build_element(type_args[0], item)
-                    for item in items
-                ]
-            return items
-
-        if container_type is dict and len(type_args) == 2:
-            return DataclassInitializer._build_values(type_args[1], value)
-
-        # Handle nested dataclasses
+        # Handle containers and nested dataclasses
         return DataclassInitializer._build_element(expected_type, value)
 
     @staticmethod
-    def _build_values(value_type: object, value: object) -> object:
+    def _build_element(declared_type: object, value: object) -> object:
         """
-        Build the values of a dict field as dataclasses when their type is one.
+        Convert a container or mapping to its declared type, building the dataclasses inside.
+
+        Fields, container elements, and union members are all converted here. Other
+        values, Enum members included, are returned unchanged and left to type validation.
 
         Parameters
         ----------
-        value_type: object
-            The declared type of the dict values.
-        value: object
-            The raw field value from the configuration.
-
-        Returns
-        -------
-        object
-            A dict with built values, or the value unchanged if it is not a dict.
-        """
-        if isinstance(value, dict):
-            mapping = cast("dict[object, object]", value)
-            return {
-                key: DataclassInitializer._build_element(value_type, item)
-                for key, item in mapping.items()
-            }
-        return value
-
-    @staticmethod
-    def _build_element(element_type: object, value: object) -> object:
-        """
-        Build a field value or container element as a dataclass when its type declares one.
-
-        Only dataclasses are built; other values, Enum members included,
-        are returned unchanged and left to type validation.
-
-        Parameters
-        ----------
-        element_type: object
-            The declared type: a dataclass, or a union with dataclass members.
+        declared_type: object
+            The declared type: a dataclass, a tuple, list, or dict, or a union of them.
         value: object
             The raw value from the configuration.
 
         Returns
         -------
         object
-            The built dataclass, or the value unchanged.
+            The converted value, or the value unchanged if the type does not take it.
         """
-        if not isinstance(value, dict):
+        origin = cast(object, get_origin(declared_type))
+        type_args = cast("tuple[object, ...]", get_args(declared_type))
+        if origin is Union or origin is UnionType:  # pyright: ignore[reportDeprecated]
+            return DataclassInitializer._build_union_member(type_args, value)
+        if not DataclassInitializer._is_convertible(declared_type, value):
             return value
-        dict_value = cast("dict[object, object]", value)
-        element_cfg: dict[str, object] = {
-            str(key): item for key, item in dict_value.items()
-        }
-        dataclass_type = DataclassInitializer._select_dataclass(
-            element_type, set(element_cfg)
+
+        if isinstance(value, dict):
+            mapping = cast("dict[object, object]", value)
+            if isinstance(declared_type, type) and is_dataclass(declared_type):
+                return DataclassInitializer.build(
+                    cls_=declared_type,
+                    cfg={str(key): item for key, item in mapping.items()},
+                )
+            if len(type_args) != 2:
+                return mapping
+            return {
+                key: DataclassInitializer._build_element(type_args[1], item)
+                for key, item in mapping.items()
+            }
+
+        items = cast("list[object] | tuple[object, ...]", value)
+        item_types = DataclassInitializer._item_types(declared_type, len(items))
+        # A wrong number of items is left to type validation
+        built_items: Iterable[object] = (
+            items
+            if item_types is None
+            else (
+                DataclassInitializer._build_element(item_type, item)
+                for item_type, item in zip(item_types, items, strict=True)
+            )
         )
-        if dataclass_type is None:
-            return value
-        return DataclassInitializer.build(cls_=dataclass_type, cfg=element_cfg)
+        is_tuple = declared_type is tuple or origin is tuple
+        return tuple(built_items) if is_tuple else list(built_items)
 
     @staticmethod
-    def _select_dataclass(declared_type: object, keys: set[str]) -> type | None:
+    def _build_union_member(
+        members: tuple[object, ...],
+        value: object,
+    ) -> object:
         """
-        Select the dataclass to build from a mapping with the given keys.
+        Convert a container or mapping to the member of a union that takes it.
 
-        A single declared dataclass is selected whatever the keys are, so that
-        building it reports the wrong ones. Among several members of a union,
-        the only one that knows every key and needs no other is selected.
+        A value that already matches a member is kept. A single member taking the
+        kind of the value is built whatever is inside, so that building it reports
+        what is wrong. Among several, those whose contents fit are built, the ones of
+        the value's own type before others, and they must all give the same value, so
+        that the order of the members never decides.
 
         Parameters
         ----------
-        declared_type: object
-            The declared type of the value.
-        keys: set[str]
-            The keys of the mapping.
+        members: tuple[object, ...]
+            The member types of the union.
+        value: object
+            The raw value from the configuration.
 
         Returns
         -------
-        type | None
-            The dataclass, or None if the type declares none or a union also takes the mapping as a dict.
+        object
+            The converted value, or the value unchanged if no member takes its kind.
 
         Raises
         ------
         ValueError
-            If the keys fit none or more than one of several dataclasses.
+            If the contents fit none of several members, or several that give different values.
         """
-        origin = cast(object, get_origin(declared_type))
-        members: tuple[object, ...] = (declared_type,)
-        if origin is Union or origin is UnionType:  # pyright: ignore[reportDeprecated]
-            members = cast("tuple[object, ...]", get_args(declared_type))
-        if any(member is dict or get_origin(member) is dict for member in members):
-            return None
-
-        candidates: list[type] = [
+        if any(DataclassValidator.is_valid_value(value, member) for member in members):
+            return value
+        candidates = [
             member
             for member in members
-            if isinstance(member, type) and is_dataclass(member)
+            if DataclassInitializer._is_convertible(member, value)
         ]
-        if len(candidates) <= 1:
-            return candidates[0] if candidates else None
+        if not candidates:
+            return value
+        if len(candidates) == 1:
+            return DataclassInitializer._build_element(candidates[0], value)
 
         fitting = [
             candidate
             for candidate in candidates
-            if DataclassInitializer._is_fitting(candidate, keys)
+            if DataclassInitializer._is_fitting(candidate, value)
         ]
-        if len(fitting) == 1:
-            return fitting[0]
-        names = ", ".join(candidate.__name__ for candidate in fitting or candidates)
+        same_type = [
+            candidate for candidate in fitting if get_origin(candidate) is type(value)
+        ]
+        built = [
+            DataclassInitializer._build_element(candidate, value)
+            for candidate in same_type or fitting
+        ]
+        if built and all(other == built[0] for other in built[1:]):
+            return built[0]
+        names = ", ".join(
+            candidate.__name__ if isinstance(candidate, type) else str(candidate)
+            for candidate in fitting or candidates
+        )
         raise ValueError(
-            f"Keys {sorted(keys)} fit {'more than one' if fitting else 'none'} of {names}"
+            f"The contents of {value} fit {'more than one' if fitting else 'none'} of {names}"
         )
 
     @staticmethod
-    def _is_fitting(cls_: type, keys: set[str]) -> bool:
+    def _is_convertible(declared_type: object, value: object) -> bool:
+        """
+        Check if a type takes the kind of a container or mapping, whatever is inside.
+
+        Parameters
+        ----------
+        declared_type: object
+            The declared type, not a union.
+        value: object
+            The raw value from the configuration.
+
+        Returns
+        -------
+        bool
+            True for a list or tuple given to a tuple, a list given to a list, and a dict given to a dict or dataclass.
+        """
+        container_type = cast(object, get_origin(declared_type)) or declared_type
+        if container_type is tuple:
+            return isinstance(value, (list, tuple))
+        if container_type is list:
+            return isinstance(value, list)
+        return isinstance(value, dict) and (
+            container_type is dict
+            or (isinstance(declared_type, type) and is_dataclass(declared_type))
+        )
+
+    @staticmethod
+    def _item_types(declared_type: object, length: int) -> tuple[object, ...] | None:
+        """
+        List the declared type of each item of a list or tuple.
+
+        Parameters
+        ----------
+        declared_type: object
+            The declared list or tuple type.
+        length: int
+            The number of items given.
+
+        Returns
+        -------
+        tuple[object, ...] | None
+            One type per item, or None if the type declares no items or another number of them.
+        """
+        type_args = cast("tuple[object, ...]", get_args(declared_type))
+        is_repeated = get_origin(declared_type) is list or (
+            len(type_args) == 2 and type_args[1] is Ellipsis
+        )
+        if is_repeated:
+            return type_args[:1] * length
+        return type_args if type_args and len(type_args) == length else None
+
+    @staticmethod
+    def _is_fitting(declared_type: object, value: object) -> bool:
+        """
+        Check if a value can be converted to a type, judging mappings for dataclasses by their keys.
+
+        Parameters
+        ----------
+        declared_type: object
+            The declared type.
+        value: object
+            The raw value from the configuration.
+
+        Returns
+        -------
+        bool
+            True if the value matches the type already, or everything inside it fits.
+        """
+        if DataclassValidator.is_valid_value(value, declared_type):
+            return True
+        origin = cast(object, get_origin(declared_type))
+        type_args = cast("tuple[object, ...]", get_args(declared_type))
+        if origin is Union or origin is UnionType:  # pyright: ignore[reportDeprecated]
+            return any(
+                DataclassInitializer._is_fitting(member, value) for member in type_args
+            )
+        if not DataclassInitializer._is_convertible(declared_type, value):
+            return False
+
+        if isinstance(value, dict):
+            mapping = cast("dict[object, object]", value)
+            if isinstance(declared_type, type) and is_dataclass(declared_type):
+                return DataclassInitializer._is_taking_keys(
+                    declared_type, {str(key) for key in mapping}
+                )
+            return len(type_args) == 2 and all(
+                DataclassValidator.is_valid_value(key, type_args[0])
+                and DataclassInitializer._is_fitting(type_args[1], item)
+                for key, item in mapping.items()
+            )
+
+        items = cast("list[object] | tuple[object, ...]", value)
+        if not type_args:
+            return True
+        item_types = DataclassInitializer._item_types(declared_type, len(items))
+        return item_types is not None and all(
+            DataclassInitializer._is_fitting(item_type, item)
+            for item_type, item in zip(item_types, items, strict=True)
+        )
+
+    @staticmethod
+    def _is_taking_keys(cls_: type, keys: set[str]) -> bool:
         """
         Check if a dataclass knows every key and needs no other.
 

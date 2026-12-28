@@ -671,6 +671,169 @@ class TestDataclassesInUnions:
         assert obj.value == {"name": "a"}
 
 
+# --- Containers declared in unions ---
+
+
+@dataclass
+class OptionalContainers:
+    numbers: tuple[int, ...] | None = None
+    pair: tuple[int, Member] | None = None
+    members: list[Member] | None = None
+    named: dict[str, Member] | None = None
+
+
+@dataclass
+class OptionalLiteral:
+    level: Literal["low", "high"] | None
+
+
+@dataclass
+class TypingOptionalTuple:
+    # typing.Optional exercises the typing.Union branch.
+    numbers: Optional[tuple[int, ...]]  # noqa: UP045  # pyright: ignore[reportDeprecated]
+
+
+@dataclass
+class ListOrTuple:
+    value: list[Member] | tuple[Member, ...]
+
+
+@dataclass
+class NumbersOrLabels:
+    value: tuple[int, ...] | tuple[str, ...]
+
+
+@dataclass
+class ShapesOrMembers:
+    value: tuple[Circle | Rectangle, ...] | tuple[Member, ...]
+
+
+@dataclass
+class MembersOrNamed:
+    value: list[Member] | list[Named]
+
+
+@dataclass
+class MemberOrCounts:
+    value: Member | dict[str, int]
+
+
+@dataclass
+class NestedContainers:
+    points: list[tuple[int, int]] = field(default_factory=list)
+    groups: dict[str, list[Member]] = field(default_factory=dict)
+
+
+class TestContainersInUnions:
+    """Tuples, lists, and dicts declared as members of a union, or inside another container."""
+
+    def test_containers_are_converted_as_outside_a_union(self) -> None:
+        cfg: dict[str, object] = {
+            "numbers": [1, 2],
+            "pair": [1, {"name": "p"}],
+            "members": [{"name": "a"}],
+            "named": {"b": {"name": "b"}},
+        }
+        expected = OptionalContainers(
+            numbers=(1, 2),
+            pair=(1, Member("p")),
+            members=[Member("a")],
+            named={"b": Member("b")},
+        )
+        assert DataclassInitializer.build(OptionalContainers, cfg) == expected
+        assert (
+            DataclassInitializer.build(OptionalContainers, OmegaConf.create(cfg))
+            == expected
+        )
+
+    def test_typing_optional_is_converted(self) -> None:
+        obj = DataclassInitializer.build(TypingOptionalTuple, {"numbers": [1, 2]})
+        assert obj.numbers == (1, 2)
+
+    def test_literal_in_a_union_takes_its_values_only(self) -> None:
+        obj = DataclassInitializer.build(OptionalLiteral, {"level": "low"})
+        assert obj.level == "low"
+        with pytest.raises(ValueError, match="not compatible with any union type"):
+            _ = DataclassInitializer.build(OptionalLiteral, {"level": "middle"})
+
+    def test_none_is_kept(self) -> None:
+        cfg = {"numbers": None, "pair": None, "members": None, "named": None}
+        assert (
+            DataclassInitializer.build(OptionalContainers, cfg) == OptionalContainers()
+        )
+
+    def test_empty_containers_are_converted(self) -> None:
+        obj = DataclassInitializer.build(
+            OptionalContainers, {"numbers": [], "members": [], "named": {}}
+        )
+        assert obj == OptionalContainers(numbers=(), members=[], named={})
+
+    def test_wrong_element_raises_type_error(self) -> None:
+        with pytest.raises(TypeError, match="incorrect type"):
+            _ = DataclassInitializer.build(OptionalContainers, {"numbers": ["a"]})
+
+    def test_wrong_length_raises_type_error(self) -> None:
+        with pytest.raises(TypeError, match="incorrect type"):
+            _ = DataclassInitializer.build(OptionalContainers, {"pair": [1]})
+
+    def test_wrong_key_of_an_element_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="Member: Unexpected keys"):
+            _ = DataclassInitializer.build(
+                OptionalContainers, {"members": [{"name": "a", "size": 1}]}
+            )
+
+    def test_container_no_member_takes_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="not compatible with any union type"):
+            _ = DataclassInitializer.build(OptionalContainers, {"members": {"a": 1}})
+
+    def test_the_type_of_the_value_is_preferred(self) -> None:
+        items = [{"name": "a"}]
+        assert DataclassInitializer.build(ListOrTuple, {"value": items}).value == [
+            Member("a")
+        ]
+        assert DataclassInitializer.build(
+            ListOrTuple, {"value": tuple(items)}
+        ).value == (Member("a"),)
+
+    def test_the_only_container_taking_the_elements_is_built(self) -> None:
+        def value_of(*items: object) -> object:
+            return DataclassInitializer.build(
+                ShapesOrMembers, {"value": list(items)}
+            ).value
+
+        assert value_of({"name": "a"}) == (Member("a"),)
+        assert value_of({"radius": 1.0}, {"width": 1.0, "height": 2.0}) == (
+            Circle(1.0),
+            Rectangle(1.0, 2.0),
+        )
+
+    def test_elements_no_container_takes_raise_value_error(self) -> None:
+        with pytest.raises(ValueError, match="fit none of"):
+            _ = DataclassInitializer.build(NumbersOrLabels, {"value": [1, "a"]})
+
+    def test_elements_built_differently_raise_value_error(self) -> None:
+        with pytest.raises(ValueError, match="fit more than one of"):
+            _ = DataclassInitializer.build(MembersOrNamed, {"value": [{"name": "a"}]})
+
+    def test_members_giving_the_same_value_are_not_ambiguous(self) -> None:
+        assert DataclassInitializer.build(NumbersOrLabels, {"value": []}).value == ()
+
+    def test_dataclass_is_built_where_the_dict_does_not_take_the_values(self) -> None:
+        def value_of(**values: object) -> object:
+            return DataclassInitializer.build(MemberOrCounts, {"value": values}).value
+
+        assert value_of(name="a") == Member("a")
+        assert value_of(name=1) == {"name": 1}
+
+    def test_containers_inside_containers_are_converted(self) -> None:
+        obj = DataclassInitializer.build(
+            NestedContainers,
+            {"points": [[1, 2], [3, 4]], "groups": {"g": [{"name": "a"}]}},
+        )
+        assert obj.points == [(1, 2), (3, 4)]
+        assert obj.groups == {"g": [Member("a")]}
+
+
 # --- Booleans given to integer fields ---
 
 

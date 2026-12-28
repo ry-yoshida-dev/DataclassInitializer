@@ -129,8 +129,8 @@ class DataclassValidator:
             return
 
         # Validate the field type
-        if DataclassValidator._validate_field_type(
-            value=field_value, expected_type=expected_type, field_name=field_name
+        if DataclassValidator.is_valid_value(
+            value=field_value, expected_type=expected_type
         ):
             return
         raise TypeError(
@@ -163,11 +163,9 @@ class DataclassValidator:
         return False
 
     @staticmethod
-    def _validate_field_type(
-        value: object, expected_type: object, field_name: str
-    ) -> bool:
+    def is_valid_value(value: object, expected_type: object) -> bool:
         """
-        Validate that a field value matches the expected type.
+        Check if a value matches the expected type, the elements of containers included.
 
         Parameters
         ----------
@@ -175,8 +173,6 @@ class DataclassValidator:
             The value to validate.
         expected_type: object
             The expected type annotation.
-        field_name: str
-            The name of the field (for error messages).
 
         Returns
         -------
@@ -197,15 +193,10 @@ class DataclassValidator:
         # Handle Union types
         if origin is Union or origin is UnionType:  # pyright: ignore[reportDeprecated]
             args = cast("tuple[object, ...]", get_args(expected_type))
-            return any(
-                DataclassValidator._validate_field_type(value, arg, field_name)
-                for arg in args
-            )
+            return any(DataclassValidator.is_valid_value(value, arg) for arg in args)
 
         if origin is not None:
-            return DataclassValidator._validate_generic_type(
-                value, expected_type, field_name
-            )
+            return DataclassValidator._validate_generic_type(value, expected_type)
 
         return DataclassValidator._validate_simple_types(expected_type, value)
 
@@ -259,9 +250,7 @@ class DataclassValidator:
         )
 
     @staticmethod
-    def _validate_generic_type(
-        value: object, expected_type: object, field_name: str
-    ) -> bool:
+    def _validate_generic_type(value: object, expected_type: object) -> bool:
         """
         Validate generic types like List[T], Dict[K, V], Literal[T], etc.
 
@@ -271,8 +260,6 @@ class DataclassValidator:
             The value to validate.
         expected_type: object
             The expected generic type.
-        field_name: str
-            The name of the field.
 
         Returns
         -------
@@ -294,12 +281,11 @@ class DataclassValidator:
             # Check that all elements match the list type parameter
             element_type = args[0]
             return all(
-                DataclassValidator._validate_field_type(
+                DataclassValidator.is_valid_value(
                     value=item,
                     expected_type=element_type,
-                    field_name=f"{field_name}[{i}]",
                 )
-                for i, item in enumerate(list_value)
+                for item in list_value
             )
 
         elif origin is dict:
@@ -309,12 +295,8 @@ class DataclassValidator:
             # Check key and value types
             key_type, value_type = args[0], args[1]
             return all(
-                DataclassValidator._validate_field_type(
-                    value=k, expected_type=key_type, field_name=f"{field_name}.key"
-                )
-                and DataclassValidator._validate_field_type(
-                    value=v, expected_type=value_type, field_name=f"{field_name}.value"
-                )
+                DataclassValidator.is_valid_value(value=k, expected_type=key_type)
+                and DataclassValidator.is_valid_value(value=v, expected_type=value_type)
                 for k, v in dict_value.items()
             )
 
@@ -328,25 +310,21 @@ class DataclassValidator:
             if len(args) == 2 and args[1] is Ellipsis:  # Tuple[T, ...]
                 element_type = args[0]
                 return all(
-                    DataclassValidator._validate_field_type(
+                    DataclassValidator.is_valid_value(
                         value=item,
                         expected_type=element_type,
-                        field_name=f"{field_name}[{i}]",
                     )
-                    for i, item in enumerate(tuple_value)
+                    for item in tuple_value
                 )
             else:  # Tuple[T1, T2, ...]
                 if len(tuple_value) != len(args):
                     return False
                 return all(
-                    DataclassValidator._validate_field_type(
+                    DataclassValidator.is_valid_value(
                         value=item,
                         expected_type=arg_type,
-                        field_name=f"{field_name}[{i}]",
                     )
-                    for i, (item, arg_type) in enumerate(
-                        zip(tuple_value, args, strict=True)
-                    )
+                    for item, arg_type in zip(tuple_value, args, strict=True)
                 )
 
         if isinstance(origin, type):
