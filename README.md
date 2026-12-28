@@ -2,7 +2,7 @@
 
 ## Overview
 
-Build dataclass instances from configuration dictionaries or OmegaConf `DictConfig`. Validates config keys, resolves defaults, and converts values for nested dataclasses, `Enum`, `Literal`, `Optional`, `list`, and `tuple`, including dataclasses inside `tuple`, `list`, and `dict` values and in unions such as `Settings | None`. When a union has several dataclasses, the only one whose fields fit the given keys is built; if none or more than one fits, a `ValueError` is raised. A boolean is refused where an integer is declared.
+Build dataclass instances from configuration dictionaries or OmegaConf `DictConfig`. Validates config keys, resolves defaults, and converts values for nested dataclasses, `Enum`, `Literal`, `Optional`, `list`, and `tuple`, including those containers and dataclasses inside one another and in unions such as `Settings | None` or `tuple[int, ...] | None`. When a union has several dataclasses or containers, a value that already matches one is kept; otherwise the one its contents fit is built, and a `ValueError` is raised if none fits or several give different values. A boolean is refused where an integer is declared.
 
 ## Installation
 
