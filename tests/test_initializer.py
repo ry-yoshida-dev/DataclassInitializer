@@ -544,6 +544,133 @@ class TestContainersOfDataclasses:
             _ = DataclassInitializer.build(EnumTuple, {"values": ["a", "b"]})
 
 
+# --- Dataclasses in unions ---
+
+
+@dataclass
+class Circle:
+    radius: float
+    label: str = ""
+
+
+@dataclass
+class Rectangle:
+    width: float
+    height: float
+    label: str = ""
+
+
+@dataclass
+class Square:
+    width: float
+
+
+@dataclass
+class OptionalMember:
+    member: Member | None = None
+
+
+@dataclass
+class TypingOptionalMember:
+    # typing.Optional exercises the typing.Union branch.
+    member: Optional[Member]  # noqa: UP045  # pyright: ignore[reportDeprecated]
+
+
+@dataclass
+class OptionalMemberContainers:
+    lst: list[Member | None] = field(default_factory=list)
+    tup: tuple[Member | None, ...] = ()
+    named: dict[str, Member | None] = field(default_factory=dict)
+
+
+@dataclass
+class OneOfShapes:
+    shape: Circle | Rectangle | Square | None
+
+
+@dataclass
+class Named:
+    name: str
+
+
+@dataclass
+class MemberOrNamed:
+    value: Member | Named
+
+
+@dataclass
+class MemberOrDict:
+    value: Member | dict[str, object]
+
+
+class TestDataclassesInUnions:
+    """Dataclasses declared as members of a union."""
+
+    @pytest.mark.parametrize("cls_", [OptionalMember, TypingOptionalMember])
+    def test_mapping_builds_the_dataclass(
+        self, cls_: type[OptionalMember] | type[TypingOptionalMember]
+    ) -> None:
+        obj = DataclassInitializer.build(cls_, {"member": {"name": "a", "weight": 2.0}})
+        assert obj.member == Member(name="a", weight=2.0)
+
+    def test_dict_config_builds_the_dataclass(self) -> None:
+        cfg = OmegaConf.create({"member": {"name": "a"}})
+        assert DataclassInitializer.build(OptionalMember, cfg).member == Member("a")
+
+    def test_none_and_instances_are_kept(self) -> None:
+        member = Member(name="a")
+        assert (
+            DataclassInitializer.build(OptionalMember, {"member": None}).member is None
+        )
+        assert (
+            DataclassInitializer.build(OptionalMember, {"member": member}).member
+            is member
+        )
+
+    def test_unknown_key_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="Member: Unexpected keys"):
+            _ = DataclassInitializer.build(
+                OptionalMember, {"member": {"name": "a", "size": 1}}
+            )
+
+    def test_missing_key_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="Member: Missing value for field name"):
+            _ = DataclassInitializer.build(OptionalMember, {"member": {}})
+
+    def test_container_elements_are_built(self) -> None:
+        obj = DataclassInitializer.build(
+            OptionalMemberContainers,
+            {
+                "lst": [{"name": "a"}, None],
+                "tup": [None, {"name": "b"}],
+                "named": {"c": {"name": "c"}, "none": None},
+            },
+        )
+        assert obj.lst == [Member("a"), None]
+        assert obj.tup == (None, Member("b"))
+        assert obj.named == {"c": Member("c"), "none": None}
+
+    def test_the_only_dataclass_taking_the_keys_is_built(self) -> None:
+        def shape_of(**values: object) -> object:
+            return DataclassInitializer.build(OneOfShapes, {"shape": values}).shape
+
+        assert shape_of(radius=1.0) == Circle(radius=1.0)
+        assert shape_of(width=1.0, height=2.0) == Rectangle(width=1.0, height=2.0)
+        assert shape_of(width=1.0) == Square(width=1.0)
+
+    def test_keys_no_dataclass_takes_raise_value_error(self) -> None:
+        with pytest.raises(ValueError, match="fit none of Circle, Rectangle, Square"):
+            _ = DataclassInitializer.build(OneOfShapes, {"shape": {"label": "a"}})
+
+    def test_keys_several_dataclasses_take_raise_value_error(self) -> None:
+        with pytest.raises(ValueError, match="fit more than one of Member, Named"):
+            _ = DataclassInitializer.build(MemberOrNamed, {"value": {"name": "a"}})
+
+    def test_mapping_is_kept_where_a_dict_is_declared(self) -> None:
+        obj = DataclassInitializer.build(MemberOrDict, {"value": {"name": "a"}})
+        assert obj.value == {"name": "a"}
+
+
 # --- Booleans given to integer fields ---
 
 
