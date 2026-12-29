@@ -186,6 +186,8 @@ class DataclassInitializer:
         """
         if expected_type is None:
             expected_type = cast(object, f.type)
+        # Kept apart from expected_type, whose type the checks below narrow
+        declared_type: object = expected_type
 
         # Handle OmegaConf containers
         if type(value) in (ListConfig, DictConfig):
@@ -255,7 +257,7 @@ class DataclassInitializer:
             return value
 
         # Handle containers and nested dataclasses
-        return DataclassInitializer._build_element(expected_type, value)
+        return DataclassInitializer._build_element(declared_type, value)
 
     @staticmethod
     def _build_element(declared_type: object, value: object) -> object:
