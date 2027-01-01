@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Generic, TypeVar  # Any is a type users declare
 
 import pytest
+from omegaconf import OmegaConf
 
 from dataclass_initializer import DataclassInitializer
 
@@ -48,6 +49,24 @@ class BareContainers:
 @dataclass
 class TypedDict:
     value: dict[str, int]
+
+
+@dataclass
+class Point:
+    x: int
+
+
+@dataclass
+class NumbersOrPoints:
+    value: dict[str, int] | dict[str, Point]
+
+
+@dataclass
+class Interpolated:
+    size: int
+    items: list[int]
+    table: dict[str, int]
+    point: Point
 
 
 @dataclass
@@ -126,6 +145,30 @@ class TestDeclaredTypes:
     def test_wrong_dict(self, value: object) -> None:
         with pytest.raises(TypeError, match="TypedDict"):
             _ = DataclassInitializer.build(TypedDict, {"value": value})
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [({"a": 1}, {"a": 1}), ({"a": {"x": 1}}, {"a": Point(1)}), ({}, {})],
+    )
+    def test_dicts_in_a_union_are_told_by_their_values(
+        self, value: object, expected: object
+    ) -> None:
+        built = DataclassInitializer.build(NumbersOrPoints, {"value": value})
+        assert built.value == expected
+
+    def test_interpolations_are_resolved(self) -> None:
+        cfg = OmegaConf.create(
+            {
+                "size": 3,
+                "items": ["${size}", 4],
+                "table": {"a": "${size}"},
+                "point": {"x": "${size}"},
+            }
+        )
+        built = DataclassInitializer.build(Interpolated, cfg)
+        assert built == Interpolated(
+            size=3, items=[3, 4], table={"a": 3}, point=Point(3)
+        )
 
     def test_classes_are_taken_by_instance_only(self) -> None:
         path: Path = Path("a")
