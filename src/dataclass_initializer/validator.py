@@ -9,7 +9,6 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 from .typevar_resolver import TypeVarResolver
@@ -44,25 +43,14 @@ class DataclassValidator:
         if not is_dataclass(cls_):
             raise TypeError(f"Class {cls_.__name__} is not a dataclass")
 
-        resolved_hints: dict[str, object]
-        try:
-            resolved_hints = get_type_hints(cls_)
-        except Exception:
-            resolved_hints = {}
-
-        # Resolve TypeVars inherited from Generic bases the same way
-        # DataclassInitializer.build does, so validation checks the type a
-        # subclass actually bound rather than the bare TypeVar.
-        typevar_map = TypeVarResolver.build_typevar_map(cls_)
+        resolved_hints = TypeVarResolver.resolve_hints(cls_)
 
         for field in fields(cls_):
-            field_hint = resolved_hints.get(field.name, field.type)
-            expected_type = TypeVarResolver.resolve(field_hint, typevar_map)
             DataclassValidator._validate_field(
                 field=field,
                 instance_object=instance_object,
                 cls_=cls_,
-                expected_type=expected_type,
+                expected_type=resolved_hints[field.name],
             )
 
     @staticmethod

@@ -11,7 +11,6 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
@@ -53,26 +52,12 @@ class DataclassInitializer:
 
         DataclassInitializer._valid_cfg(cls_=cls_, cfg=cfg)  # Validate keys
 
-        resolved_hints: dict[str, object]
-        try:
-            resolved_hints = get_type_hints(cls_)
-        except Exception:
-            resolved_hints = {}
-
-        # Resolve TypeVars inherited from Generic bases (e.g. `value: T` on
-        # `Generic[T]`) to the concrete type a subclass bound them to via
-        # `Base[Concrete]`; get_type_hints alone does not do this substitution.
-        typevar_map = TypeVarResolver.build_typevar_map(cls_)
+        resolved_hints = TypeVarResolver.resolve_hints(cls_)
 
         # Build initialization arguments for the dataclass
         init_kwargs: dict[str, object] = {
             f.name: DataclassInitializer._process_field(
-                f,
-                cfg,
-                cls_,
-                TypeVarResolver.resolve(
-                    resolved_hints.get(f.name, f.type), typevar_map
-                ),
+                f, cfg, cls_, resolved_hints[f.name]
             )
             for f in fields(cls_)
             if f.init
