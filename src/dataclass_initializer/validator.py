@@ -280,6 +280,8 @@ class DataclassValidator:
             if not isinstance(value, dict):
                 return False
             dict_value = cast("dict[object, object]", value)
+            if not args:  # Dict without type parameters
+                return True
             # Check key and value types
             key_type, value_type = args[0], args[1]
             return all(

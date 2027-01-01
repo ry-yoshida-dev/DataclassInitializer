@@ -409,12 +409,14 @@ class DataclassInitializer:
             One type per item, or None if the type declares no items or another number of them.
         """
         type_args = cast("tuple[object, ...]", get_args(declared_type))
+        if not type_args:
+            return None
         is_repeated = get_origin(declared_type) is list or (
             len(type_args) == 2 and type_args[1] is Ellipsis
         )
         if is_repeated:
             return type_args[:1] * length
-        return type_args if type_args and len(type_args) == length else None
+        return type_args if len(type_args) == length else None
 
     @staticmethod
     def _is_fitting(declared_type: object, value: object) -> bool:

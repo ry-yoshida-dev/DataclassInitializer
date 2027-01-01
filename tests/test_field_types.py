@@ -4,7 +4,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
 from pathlib import Path
-from typing import Any, Generic, TypeVar  # Any is a type users declare
+from typing import (  # noqa: UP035
+    Any,
+    Dict,  # pyright: ignore[reportDeprecated]
+    Generic,
+    List,  # pyright: ignore[reportDeprecated]
+    TypeVar,
+)
 
 import pytest
 from omegaconf import OmegaConf
@@ -44,6 +50,12 @@ class BareContainers:
     items: list = field(default_factory=list)  # type: ignore[type-arg]  # pyright: ignore[reportUnknownVariableType, reportMissingTypeArgument]
     pair: tuple = ()  # type: ignore[type-arg]  # pyright: ignore[reportMissingTypeArgument]
     table: dict = field(default_factory=dict)  # type: ignore[type-arg]  # pyright: ignore[reportUnknownVariableType, reportMissingTypeArgument]
+
+
+@dataclass
+class BareAliases:
+    items: List = field(default_factory=list)  # type: ignore[type-arg]  # noqa: UP006  # pyright: ignore[reportDeprecated, reportMissingTypeArgument, reportUnknownVariableType]
+    table: Dict = field(default_factory=dict)  # type: ignore[type-arg]  # noqa: UP006  # pyright: ignore[reportDeprecated, reportMissingTypeArgument, reportUnknownVariableType]
 
 
 @dataclass
@@ -169,6 +181,17 @@ class TestDeclaredTypes:
         assert built == Interpolated(
             size=3, items=[3, 4], table={"a": 3}, point=Point(3)
         )
+
+    def test_aliases_of_typing_without_element_types(self) -> None:
+        cfg: dict[str, object] = {"items": [1, "a"], "table": {"a": 1, 2: None}}
+        built = DataclassInitializer.build(BareAliases, cfg)
+        assert built == BareAliases(items=[1, "a"], table={"a": 1, 2: None})
+        assert DataclassInitializer.build(
+            BareAliases, {"items": [], "table": {}}
+        ) == BareAliases([], {})
+        for name, value in (("items", {"a": 1}), ("table", [1])):
+            with pytest.raises(TypeError, match=name):
+                _ = DataclassInitializer.build(BareAliases, {name: value})
 
     def test_classes_are_taken_by_instance_only(self) -> None:
         path: Path = Path("a")
