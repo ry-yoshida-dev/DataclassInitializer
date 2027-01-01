@@ -30,6 +30,10 @@ class Level(IntEnum):
     HIGH = 2
 
 
+class Priority(IntEnum):
+    URGENT = 7
+
+
 @dataclass
 class AnyField:
     value: Any  # pyright: ignore[reportExplicitAny]
@@ -38,6 +42,16 @@ class AnyField:
 @dataclass
 class ModeOrLevel:
     value: Mode | Level | None
+
+
+@dataclass
+class LevelOrNumber:
+    value: Level | int
+
+
+@dataclass
+class LevelOrPriority:
+    value: Level | Priority | None
 
 
 @dataclass
@@ -140,6 +154,26 @@ class TestDeclaredTypes:
         assert (
             DataclassInitializer.build(ModeOrText, {"value": "fast"}).value is Mode.FAST
         )
+
+    def test_number_no_enum_of_a_union_has(self) -> None:
+        built = DataclassInitializer.build(LevelOrNumber, {"value": 5}).value
+        assert type(built) is int and built == 5
+        assert (
+            DataclassInitializer.build(LevelOrNumber, {"value": 2}).value is Level.HIGH
+        )
+        assert (
+            DataclassInitializer.build(LevelOrPriority, {"value": 7}).value
+            is Priority.URGENT
+        )
+        for cls_, value in (
+            (LevelOrNumber, True),
+            (LevelOrNumber, 1.0),
+            (LevelOrNumber, "1"),
+            (LevelOrPriority, 5),
+            (LevelOrPriority, True),
+        ):
+            with pytest.raises(ValueError, match="not compatible"):
+                _ = DataclassInitializer.build(cls_, {"value": value})
 
     def test_containers_without_element_types(self) -> None:
         built = DataclassInitializer.build(

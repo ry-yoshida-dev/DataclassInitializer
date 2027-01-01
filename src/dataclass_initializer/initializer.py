@@ -189,14 +189,17 @@ class DataclassInitializer:
                         return value
                     continue
 
-                # Handle Enum types in union - try to convert string to Enum
+                # Handle Enum types in union - a value without a member is left to the other types
                 if isinstance(union_type, type):
                     if (
                         issubclass(union_type, IntEnum)
                         and isinstance(value, int)
                         and not isinstance(value, bool)
                     ):
-                        return union_type(value)
+                        try:
+                            return union_type(value)
+                        except (ValueError, KeyError):
+                            continue
                     if issubclass(union_type, Enum) and isinstance(value, str):
                         try:
                             return union_type(value)
