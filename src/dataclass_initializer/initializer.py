@@ -463,7 +463,7 @@ class DataclassInitializer:
 
         items = cast("list[object] | tuple[object, ...]", value)
         if not type_args:
-            return True
+            return not items or not DataclassValidator.is_empty_tuple(declared_type)
         item_types = DataclassInitializer._item_types(declared_type, len(items))
         return item_types is not None and all(
             DataclassInitializer._is_fitting(item_type, item)

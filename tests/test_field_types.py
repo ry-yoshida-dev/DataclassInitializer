@@ -9,6 +9,7 @@ from typing import (  # noqa: UP035
     Dict,  # pyright: ignore[reportDeprecated]
     Generic,
     List,  # pyright: ignore[reportDeprecated]
+    Tuple,  # pyright: ignore[reportDeprecated]
     TypeVar,
 )
 
@@ -70,6 +71,21 @@ class BareContainers:
 class BareAliases:
     items: List = field(default_factory=list)  # type: ignore[type-arg]  # noqa: UP006  # pyright: ignore[reportDeprecated, reportMissingTypeArgument, reportUnknownVariableType]
     table: Dict = field(default_factory=dict)  # type: ignore[type-arg]  # noqa: UP006  # pyright: ignore[reportDeprecated, reportMissingTypeArgument, reportUnknownVariableType]
+
+
+@dataclass
+class EmptyTuple:
+    value: tuple[()]
+
+
+@dataclass
+class EmptyTupleOrNumbers:
+    value: tuple[()] | list[int]
+
+
+@dataclass
+class BareTupleAlias:
+    value: Tuple  # type: ignore[type-arg]  # noqa: UP006  # pyright: ignore[reportDeprecated, reportMissingTypeArgument]
 
 
 @dataclass
@@ -226,6 +242,23 @@ class TestDeclaredTypes:
         for name, value in (("items", {"a": 1}), ("table", [1])):
             with pytest.raises(TypeError, match=name):
                 _ = DataclassInitializer.build(BareAliases, {name: value})
+
+    def test_empty_tuple_refuses_elements(self) -> None:
+        nothing: tuple[object, ...] = (list[int](), ())
+        for value in nothing:
+            built = DataclassInitializer.build(EmptyTuple, {"value": value})
+            assert built.value == ()
+        for wrong in ([1], (1,), [None]):
+            with pytest.raises(TypeError, match="value"):
+                _ = DataclassInitializer.build(EmptyTuple, {"value": wrong})
+        either = DataclassInitializer.build(EmptyTupleOrNumbers, {"value": [1]})
+        assert either.value == [1]
+        with pytest.raises(ValueError, match="fit none"):
+            _ = DataclassInitializer.build(EmptyTupleOrNumbers, {"value": ["a"]})
+
+    def test_tuple_of_typing_without_element_types(self) -> None:
+        built = DataclassInitializer.build(BareTupleAlias, {"value": [1, "a"]})
+        assert built == BareTupleAlias((1, "a"))
 
     def test_classes_are_taken_by_instance_only(self) -> None:
         path: Path = Path("a")

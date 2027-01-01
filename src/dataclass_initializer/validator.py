@@ -79,6 +79,27 @@ class DataclassValidator:
         )
 
     @staticmethod
+    def is_empty_tuple(expected_type: object) -> bool:
+        """
+        Check if a type is tuple[()], which has no arguments like a tuple of anything.
+
+        Parameters
+        ----------
+        expected_type: object
+            The type annotation.
+
+        Returns
+        -------
+        bool
+            True for the type of the empty tuple.
+        """
+        # typing.Tuple has no __args__ at all, where get_args gives the same for both.
+        return (
+            get_origin(expected_type) is tuple
+            and getattr(expected_type, "__args__", None) == ()
+        )
+
+    @staticmethod
     def _validate_field(
         field: Field[object],
         instance_object: object,
@@ -294,8 +315,10 @@ class DataclassValidator:
             if not isinstance(value, tuple):
                 return False
             tuple_value = cast("tuple[object, ...]", value)
-            if not args:  # Tuple without type parameters
-                return True
+            if not args:
+                return not tuple_value or not DataclassValidator.is_empty_tuple(
+                    expected_type
+                )
             # Check that all elements match their respective types
             if len(args) == 2 and args[1] is Ellipsis:  # Tuple[T, ...]
                 element_type = args[0]
