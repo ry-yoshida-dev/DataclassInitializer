@@ -11,7 +11,6 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
@@ -53,26 +52,12 @@ class DataclassInitializer:
 
         DataclassInitializer._valid_cfg(cls_=cls_, cfg=cfg)  # Validate keys
 
-        resolved_hints: dict[str, object]
-        try:
-            resolved_hints = get_type_hints(cls_)
-        except Exception:
-            resolved_hints = {}
-
-        # Resolve TypeVars inherited from Generic bases (e.g. `value: T` on
-        # `Generic[T]`) to the concrete type a subclass bound them to via
-        # `Base[Concrete]`; get_type_hints alone does not do this substitution.
-        typevar_map = TypeVarResolver.build_typevar_map(cls_)
+        resolved_hints = TypeVarResolver.resolve_hints(cls_)
 
         # Build initialization arguments for the dataclass
         init_kwargs: dict[str, object] = {
             f.name: DataclassInitializer._process_field(
-                f,
-                cfg,
-                cls_,
-                TypeVarResolver.resolve(
-                    resolved_hints.get(f.name, f.type), typevar_map
-                ),
+                f, cfg, cls_, resolved_hints[f.name]
             )
             for f in fields(cls_)
             if f.init
@@ -186,6 +171,8 @@ class DataclassInitializer:
         """
         if expected_type is None:
             expected_type = cast(object, f.type)
+        # Kept apart from expected_type, whose type the checks below narrow
+        declared_type: object = expected_type
 
         # Handle OmegaConf containers
         if type(value) in (ListConfig, DictConfig):
@@ -202,14 +189,17 @@ class DataclassInitializer:
                         return value
                     continue
 
-                # Handle Enum types in union - try to convert string to Enum
+                # Handle Enum types in union - a value without a member is left to the other types
                 if isinstance(union_type, type):
                     if (
                         issubclass(union_type, IntEnum)
                         and isinstance(value, int)
                         and not isinstance(value, bool)
                     ):
-                        return union_type(value)
+                        try:
+                            return union_type(value)
+                        except (ValueError, KeyError):
+                            continue
                     if issubclass(union_type, Enum) and isinstance(value, str):
                         try:
                             return union_type(value)
@@ -255,7 +245,7 @@ class DataclassInitializer:
             return value
 
         # Handle containers and nested dataclasses
-        return DataclassInitializer._build_element(expected_type, value)
+        return DataclassInitializer._build_element(declared_type, value)
 
     @staticmethod
     def _build_element(declared_type: object, value: object) -> object:
@@ -422,12 +412,14 @@ class DataclassInitializer:
             One type per item, or None if the type declares no items or another number of them.
         """
         type_args = cast("tuple[object, ...]", get_args(declared_type))
+        if not type_args:
+            return None
         is_repeated = get_origin(declared_type) is list or (
             len(type_args) == 2 and type_args[1] is Ellipsis
         )
         if is_repeated:
             return type_args[:1] * length
-        return type_args if type_args and len(type_args) == length else None
+        return type_args if len(type_args) == length else None
 
     @staticmethod
     def _is_fitting(declared_type: object, value: object) -> bool:
@@ -471,7 +463,7 @@ class DataclassInitializer:
 
         items = cast("list[object] | tuple[object, ...]", value)
         if not type_args:
-            return True
+            return not items or not DataclassValidator.is_empty_tuple(declared_type)
         item_types = DataclassInitializer._item_types(declared_type, len(items))
         return item_types is not None and all(
             DataclassInitializer._is_fitting(item_type, item)

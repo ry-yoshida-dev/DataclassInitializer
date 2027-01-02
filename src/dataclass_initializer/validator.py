@@ -9,7 +9,6 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 from .typevar_resolver import TypeVarResolver
@@ -44,25 +43,14 @@ class DataclassValidator:
         if not is_dataclass(cls_):
             raise TypeError(f"Class {cls_.__name__} is not a dataclass")
 
-        resolved_hints: dict[str, object]
-        try:
-            resolved_hints = get_type_hints(cls_)
-        except Exception:
-            resolved_hints = {}
-
-        # Resolve TypeVars inherited from Generic bases the same way
-        # DataclassInitializer.build does, so validation checks the type a
-        # subclass actually bound rather than the bare TypeVar.
-        typevar_map = TypeVarResolver.build_typevar_map(cls_)
+        resolved_hints = TypeVarResolver.resolve_hints(cls_)
 
         for field in fields(cls_):
-            field_hint = resolved_hints.get(field.name, field.type)
-            expected_type = TypeVarResolver.resolve(field_hint, typevar_map)
             DataclassValidator._validate_field(
                 field=field,
                 instance_object=instance_object,
                 cls_=cls_,
-                expected_type=expected_type,
+                expected_type=resolved_hints[field.name],
             )
 
     @staticmethod
@@ -88,6 +76,27 @@ class DataclassValidator:
             value == literal_value
             and isinstance(value, bool) is isinstance(literal_value, bool)
             for literal_value in literal_values
+        )
+
+    @staticmethod
+    def is_empty_tuple(expected_type: object) -> bool:
+        """
+        Check if a type is tuple[()], which has no arguments like a tuple of anything.
+
+        Parameters
+        ----------
+        expected_type: object
+            The type annotation.
+
+        Returns
+        -------
+        bool
+            True for the type of the empty tuple.
+        """
+        # typing.Tuple has no __args__ at all, where get_args gives the same for both.
+        return (
+            get_origin(expected_type) is tuple
+            and getattr(expected_type, "__args__", None) == ()
         )
 
     @staticmethod
@@ -292,6 +301,8 @@ class DataclassValidator:
             if not isinstance(value, dict):
                 return False
             dict_value = cast("dict[object, object]", value)
+            if not args:  # Dict without type parameters
+                return True
             # Check key and value types
             key_type, value_type = args[0], args[1]
             return all(
@@ -304,8 +315,10 @@ class DataclassValidator:
             if not isinstance(value, tuple):
                 return False
             tuple_value = cast("tuple[object, ...]", value)
-            if not args:  # Tuple without type parameters
-                return True
+            if not args:
+                return not tuple_value or not DataclassValidator.is_empty_tuple(
+                    expected_type
+                )
             # Check that all elements match their respective types
             if len(args) == 2 and args[1] is Ellipsis:  # Tuple[T, ...]
                 element_type = args[0]
